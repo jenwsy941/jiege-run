@@ -186,6 +186,7 @@
       .chip.c1{background:var(--yellow);} .chip.c2{background:var(--pink);color:var(--ink);}
       .chip.c3{background:var(--lime);} .chip.c4{background:var(--gold);}
       .big-btn{
+        touch-action:manipulation;-webkit-tap-highlight-color:transparent;position:relative;z-index:9;
         font-family:"Luckiest Guy",cursive;font-size:27px;letter-spacing:.04em;
         background:var(--lime);color:var(--ink);
         border:3.5px solid var(--ink);border-radius:999px;box-shadow:0 6px 0 var(--ink);
@@ -197,6 +198,7 @@
       @keyframes playpulse{50%{transform:scale(1.045);}}
       @keyframes playGlow{50%{box-shadow:0 6px 0 var(--ink),0 0 0 7px rgba(117,249,76,.38);}}
       .ghost-btn{
+        touch-action:manipulation;-webkit-tap-highlight-color:transparent;
         font-family:"Luckiest Guy",cursive;font-size:18px;
         background:var(--white);color:var(--ink);
         border:3px solid var(--ink);border-radius:999px;box-shadow:0 5px 0 var(--ink);
@@ -796,6 +798,26 @@
         btnLeft:$("btnLeft"), btnRight:$("btnRight"), btnDown:$("btnDown"), btnUp:$("btnUp")
       };
 
+      /* Bind start buttons FIRST, before any heavy init, and on both
+         click and touchend: some in-app browsers swallow/delay click,
+         and an init error later must not leave PLAY dead. */
+      var lastStartTap = 0;
+      function bindStart(id, fn){
+        var el = $(id); if(!el) return;
+        var fire = function(e){
+          var now = Date.now();
+          if(now - lastStartTap < 600) return;
+          lastStartTap = now;
+          if(e && e.preventDefault) e.preventDefault();
+          fn();
+        };
+        el.addEventListener("click", fire);
+        el.addEventListener("touchend", fire, { passive:false });
+      }
+      bindStart("playBtn", function(){ startGame(); });
+      bindStart("againBtn", function(){ startGame(); });
+      bindStart("restartBtn", function(){ startGame(); });
+
       var C = { yellow:"#FFDD46", ink:"#000", sky:"#53B5F9", lime:"#75F94C",
                 red:"#E93323", gold:"#FFC400", pink:"#FF7BAC", white:"#fff" };
 
@@ -911,10 +933,13 @@
             master = AC.createGain(); master.gain.value = 0.5; master.connect(AC.destination);
           }catch(e){ AC = null; }
         }
-        if(AC && AC.state === "suspended") AC.resume();
+        if(AC && AC.state === "suspended"){ try{ var rp = AC.resume(); if(rp && rp.catch) rp.catch(function(){}); }catch(e){} }
       }
       function tone(f1, f2, dur, type, vol, delay){
         if(!AC || muted) return;
+        try{ toneInner(f1, f2, dur, type, vol, delay); }catch(e){}
+      }
+      function toneInner(f1, f2, dur, type, vol, delay){
         var t = AC.currentTime + (delay||0);
         var o = AC.createOscillator(), g = AC.createGain();
         o.type = type || "triangle";
@@ -927,6 +952,9 @@
       }
       function noiseBurst(dur, vol){
         if(!AC || muted) return;
+        try{ noiseInner(dur, vol); }catch(e){}
+      }
+      function noiseInner(dur, vol){
         var n = Math.floor(AC.sampleRate * dur);
         var buf = AC.createBuffer(1, n, AC.sampleRate);
         var d = buf.getChannelData(0);
@@ -992,7 +1020,7 @@
       var trackIndex = 0;           /* re-randomized at every run start */
       var playlistErrors = 0;       /* consecutive playlist load failures */
       var preloadTimer = null;
-      playlist.forEach(function(el){ el.volume = 0.6; el.loop = true; });
+      playlist.forEach(function(el){ try{ el.volume = 0.6; el.loop = true; }catch(e){} });
       var musicOn = true;           /* ♪ defaults on; intro plays on open */
       function syncMusicBtn(){
         els.musicBtn.classList.toggle("on", musicOn);
@@ -1002,9 +1030,11 @@
           musicOn ? "关掉背景音乐" : "播放背景音乐");
       }
       function playTrack(el){
-        if(el.error) el.load();     /* retry a failed load on the tap */
-        var p = el.play();
-        if(p && p.catch) p.catch(function(){});
+        try{
+          if(el.error) el.load();     /* retry a failed load on the tap */
+          var p = el.play();
+          if(p && p.catch) p.catch(function(){});
+        }catch(e){}
       }
       function rewindTrack(el){
         /* only seek a track that has actually played: seeking an
@@ -1015,7 +1045,7 @@
       function nextTrack(){ return playlist[(trackIndex + 1) % playlist.length]; }
       function pausePlaylist(){
         if(preloadTimer !== null){ clearTimeout(preloadTimer); preloadTimer = null; }
-        playlist.forEach(function(el){ el.pause(); });
+        playlist.forEach(function(el){ try{ el.pause(); }catch(e){} });
       }
       /* Every run: pick one of the two songs at random and drop
          into it at a random position (never in the last 20s).
@@ -2083,16 +2113,21 @@
         els.ach.hidden = which !== "achievements";
       }
       function startGame(){
-        unlockAudio(); sfx.click();
-        reset();
-        lastPerfectSayAt = -99;
-        sayLine(pickLine("start"), "game");
-        intro.pause();   /* intro holds its place for after the run */
-        resetPlaylist();   /* back to sweet tooth from the top, every start */
+        /* Defensive: countdown starts FIRST and unconditionally, so a
+           broken audio/storage/browser quirk on some phone can never
+           make PLAY look dead. Everything else is best-effort. */
+        try{ reset(); }catch(e){}
         state = "countdown"; countStep = 3; countT = 0;
-        showOnly("count"); setCount(3);
-        syncPauseBtn();
-        resumeMusic();
+        try{ showOnly("count"); setCount(3); }catch(e){
+          try{ els.start.hidden = true; els.count.hidden = false;
+               els.countNum.textContent = "3"; }catch(e2){}
+        }
+        try{ syncPauseBtn(); }catch(e){}
+        try{ unlockAudio(); sfx.click(); }catch(e){}
+        try{ lastPerfectSayAt = -99; sayLine(pickLine("start"), "game"); }catch(e){}
+        try{ intro.pause(); }catch(e){}
+        try{ resetPlaylist(); }catch(e){}
+        try{ resumeMusic(); }catch(e){}
       }
       function setCount(n){
         els.countNum.textContent = n === 0 ? "RUN!" : String(n);
@@ -2950,11 +2985,11 @@
       /* ---------- main loop ---------- */
       var lastT = performance.now();
       function frame(now){
+        requestAnimationFrame(frame);
         var dt = Math.max(0, Math.min(0.05, (now - lastT) / 1000));
         lastT = now;
-        if(state !== "paused") update(dt);
-        render(now);
-        requestAnimationFrame(frame);
+        try{ if(state !== "paused") update(dt); }catch(e){}
+        try{ render(now); }catch(e){}
       }
 
       /* ---------- input ----------
@@ -3133,13 +3168,10 @@
         els.scoreHelpLab.textContent = open ? "收起说明" : "加分说明";
         unlockAudio(); sfx.click();
       });
-      $("playBtn").addEventListener("click", startGame);
-      $("againBtn").addEventListener("click", startGame);
       $("overCloseBtn").addEventListener("click", closeOverToStart);
       $("achBtn").addEventListener("click", openAchievements);
       $("achBackBtn").addEventListener("click", closeAchievements);
       $("resumeBtn").addEventListener("click", resumeGame);
-      $("restartBtn").addEventListener("click", startGame);
 
       document.addEventListener("visibilitychange", function(){
         if(document.hidden){
@@ -3152,20 +3184,20 @@
       window.addEventListener("resize", resize);
 
       /* ---------- boot ---------- */
-      els.hero.src = skin.jump;
-      document.getElementById("companionImg").src = companion.src;
+      try{ els.hero.src = skin.jump; }catch(e){}
+      try{ document.getElementById("companionImg").src = companion.src; }catch(e){}
       els.hero.alt = "洁哥";
-      resize();
-      reset();
-      renderDaily();
-      bindSceneButtons();
-      checkDailyStreakAch();
-      checkMandu(true);        /* title badge if every achievement is done */
-      renderMandu();
-      showOnly("start");
-      startIdleSpeech();
-      syncPauseBtn();
-      syncMusicBtn();   /* ♪ defaults on; music starts with the run */
+      try{ resize(); }catch(e){}
+      try{ reset(); }catch(e){}
+      try{ renderDaily(); }catch(e){}
+      try{ bindSceneButtons(); }catch(e){}
+      try{ checkDailyStreakAch(); }catch(e){}
+      try{ checkMandu(true); }catch(e){}
+      try{ renderMandu(); }catch(e){}
+      try{ showOnly("start"); }catch(e){}
+      try{ startIdleSpeech(); }catch(e){}
+      try{ syncPauseBtn(); }catch(e){}
+      try{ syncMusicBtn(); }catch(e){}
       requestAnimationFrame(frame);
     })();
     </script>
